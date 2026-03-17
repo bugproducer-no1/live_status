@@ -1,0 +1,11 @@
+node_modules
+__pycache__
+*.pyc
+*.pyo
+.git
+.gitignore
+*.md
+.vscode
+.idea
+*.db
+*.log
