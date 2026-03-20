@@ -15,6 +15,13 @@ DB_PATH = "vpn.db"
 INIT_SQL_PATH = "init.sql"
 
 PROTOCOLS = ["vmess", "vless", "ss", "ssr", "trojan"]
+PROTOCOL_TYPE_MAP = {
+    "vmess": "0xAD07",
+    "vless": "0xAD08",
+    "ss": "0xAD01",
+    "ssr": "0xAD02",
+    "trojan": "0xAD03",
+}
 SOURCES = ["telegram", "github", "airport", "shareweb", "v2board", "sspanel", "shadowrocket", "customer", "other"]
 LOCATIONS = ["中国", "美国", "日本", "新加坡", "香港", "韩国", "德国", "英国", "法国", "俄罗斯", "加拿大", "澳大利亚"]
 DOMAIN_TAGS = ["机场", "免费", "付费", "高速", "稳定", "IEPL", "BGP", "中转", "直连", "专线"]
@@ -57,8 +64,8 @@ def random_domain():
     return f"{random.choice(prefixes)}{random.randint(1, 999)}.{random.choice(names)}.{random.choice(suffixes)}"
 
 
-def generate_ip_list():
-    """生成 IP 列表，包含 IP 和位置信息"""
+def generate_ip_list(port):
+    """生成 IP 列表，包含 IP:PORT 和位置信息"""
     count = random.randint(1, 3)
     ip_list = []
     for _ in range(count):
@@ -67,7 +74,7 @@ def generate_ip_list():
         else:
             ip = random_ipv6()
         location = random.choice(LOCATIONS)
-        ip_list.append({"ip": ip, "location": location})
+        ip_list.append({"ip": f"{ip}:{port}", "location": location})
     return json.dumps(ip_list, ensure_ascii=False)
 
 
@@ -148,16 +155,19 @@ def generate_nodes(count=100):
         latency = round(random.uniform(50, 500), 1) if alive == 1 else None
         speed = round(random.uniform(10, 200), 1) if alive == 1 else None
         
+        subscribe_url = f"https://{random.choice(['node', 'cdn', 'proxy', 'api'])}{random.randint(1, 999)}.{random.choice(['com', 'net', 'org', 'io'])}/subscribe/{random_uuid()}"
+        
         node = {
             "hashCode": hash_code,
             "rawNode": raw_node,
             "captureTime": capture_time,
             "testTime": test_time,
-            "ipList": generate_ip_list(),
-            "protocolType": protocol,
+            "ipList": generate_ip_list(port),
+            "protocolType": PROTOCOL_TYPE_MAP.get(protocol, "0xAD00"),
             "tokenOffset": 0,
             "source": generate_source(),
             "sourceUrl": generate_source_url(),
+            "subscribeUrl": subscribe_url,
             "name": protocol,
             "pwd": uuid,
             "encryptMethod": random.choice(ENCRYPT_METHODS),
@@ -238,14 +248,14 @@ def insert_nodes(nodes, metrics):
             cursor.execute("""
                 INSERT INTO vpn_nodes (
                     hashCode, rawNode, captureTime, testTime, ipList,
-                    protocolType, tokenOffset, source, sourceUrl, name,
+                    protocolType, tokenOffset, source, sourceUrl, subscribeUrl, name,
                     pwd, encryptMethod, aid, network, productId,
                     domainName, domainDesc, visitIp, sni, host,
                     path, alive, obfs, obfsParam, latency, speed
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 node["hashCode"], node["rawNode"], node["captureTime"], node["testTime"], node["ipList"],
-                node["protocolType"], node["tokenOffset"], node["source"], node["sourceUrl"], node["name"],
+                node["protocolType"], node["tokenOffset"], node["source"], node["sourceUrl"], node["subscribeUrl"], node["name"],
                 node["pwd"], node["encryptMethod"], node["aid"], node["network"], node["productId"],
                 node["domainName"], node["domainDesc"], node["visitIp"], node["sni"], node["host"],
                 node["path"], node["alive"], node["obfs"], node["obfsParam"], node["latency"], node["speed"]
@@ -289,6 +299,79 @@ def insert_nodes(nodes, metrics):
         conn.close()
 
 
+def generate_subscribe_urls(count=50):
+    """生成订阅链接数据"""
+    subscribe_urls = []
+    now = int(time.time())
+    
+    domains = ["node", "server", "cdn", "proxy", "api", "gw", "vpn", "cloud", "data", "fast", "ultra", "super"]
+    suffixes = ["com", "net", "org", "io", "xyz", "top", "cc", "co"]
+    paths = ["subscribe", "sub", "api", "v2ray", "clash"]
+    
+    for i in range(count):
+        domain = f"{random.choice(domains)}{random.randint(1, 999)}.{random.choice(domains)}.{random.choice(suffixes)}"
+        path = f"{random.choice(paths)}/{random_uuid()}"
+        url = f"https://{domain}/{path}"
+        
+        capture_time = now - random.randint(0, 30) * 24 * 3600
+        available = random.choices([0, 1], weights=[20, 80])[0]
+        
+        source_count = random.randint(1, 2)
+        sources = random.sample(SOURCES, min(source_count, len(SOURCES)))
+        
+        tag_count = random.randint(1, 3)
+        tags = random.sample(DOMAIN_TAGS, min(tag_count, len(DOMAIN_TAGS)))
+        
+        host = f"{random.choice(domains)}{random.randint(1, 999)}.{random.choice(suffixes)}"
+        
+        subscribe_urls.append({
+            "subscribeUrl": url,
+            "captureTime": capture_time,
+            "available": available,
+            "source": json.dumps(sources, ensure_ascii=False),
+            "tag": json.dumps(tags, ensure_ascii=False),
+            "host": host,
+        })
+    
+    return subscribe_urls
+
+
+def insert_subscribe_urls(subscribe_urls):
+    """插入订阅链接数据到数据库"""
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cursor = conn.cursor()
+        
+        cursor.execute("DELETE FROM subscribe_urls")
+        print("已清空订阅链接数据")
+        
+        for item in subscribe_urls:
+            cursor.execute("""
+                INSERT INTO subscribe_urls (
+                    subscribeUrl, captureTime, available, source, tag, host
+                ) VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                item["subscribeUrl"], item["captureTime"], item["available"],
+                item["source"], item["tag"], item["host"]
+            ))
+        
+        conn.commit()
+        print(f"已插入 {len(subscribe_urls)} 条订阅链接数据")
+        
+        cursor.execute("SELECT COUNT(1) as c FROM subscribe_urls WHERE available = 1")
+        available = cursor.fetchone()["c"]
+        cursor.execute("SELECT COUNT(1) as c FROM subscribe_urls WHERE available = 0")
+        unavailable = cursor.fetchone()["c"]
+        
+        print(f"\n订阅链接统计:")
+        print(f"  可用: {available}")
+        print(f"  不可用: {unavailable}")
+        
+    finally:
+        conn.close()
+
+
 def main():
     print("=" * 50)
     print("VPN 节点随机数据生成器")
@@ -303,6 +386,10 @@ def main():
     
     print("正在插入数据库...")
     insert_nodes(nodes, metrics)
+    
+    print("\n正在生成订阅链接数据...")
+    subscribe_urls = generate_subscribe_urls(50)
+    insert_subscribe_urls(subscribe_urls)
     
     print("\n完成！")
 

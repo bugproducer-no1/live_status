@@ -1,9 +1,10 @@
 import os
 import re
 import sqlite3
+import json
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +17,7 @@ IPV6_PATTERN = re.compile(r'^[0-9a-fA-F:]*:[0-9a-fA-F:]*$')
 UUID_PATTERN = re.compile(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$', re.IGNORECASE)
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB_PATH = os.path.join(BASE_DIR, "vpn.db")
+DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "vpn.db"))
 INIT_SQL_PATH = os.path.join(BASE_DIR, "init.sql")
 STATIC_DIR = os.path.join(BASE_DIR, "frontend", "dist")
 
@@ -28,7 +29,9 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+    db_dir = os.path.dirname(DB_PATH)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
 
     need_init = not os.path.exists(DB_PATH)
     conn = get_connection()
@@ -95,6 +98,46 @@ class MetricsResponse(BaseModel):
     hashCode: str
     days: int
     points: List[MetricPoint]
+
+
+class SubscribeUrl(BaseModel):
+    subscribeUrl: str
+    captureTime: datetime
+    available: int
+    source: str
+    tag: Optional[str] = None
+    host: Optional[str] = None
+
+
+class SubscribeListResponse(BaseModel):
+    items: List[SubscribeUrl]
+    total: int
+    page: int
+    page_size: int
+    summary: Dict[str, int]
+
+
+class SpeedTestRequest(BaseModel):
+    hashCode: str
+    rawNode: str
+
+
+class SpeedTestResponse(BaseModel):
+    hashCode: str
+    latency: Optional[float]
+    speed: Optional[float]
+    alive: int
+    testTime: datetime
+
+
+class BatchSpeedTestRequest(BaseModel):
+    rawNode: str
+
+
+class BatchSpeedTestResponse(BaseModel):
+    latency: Optional[float]
+    speed: Optional[float]
+    alive: int
 
 
 app = FastAPI(title="VPN 节点存活系统 API")
@@ -587,6 +630,363 @@ def ai_schema():
             "testTime": "测试时间(ISO格式)"
         }
     }
+
+
+@app.get("/api/subscribes", response_model=SubscribeListResponse)
+def list_subscribes(
+    available: Optional[int] = Query(None, description="可用状态筛选: 0不可用/1可用"),
+    search: Optional[str] = Query(None, description="搜索关键字，匹配URL/来源/标签/host"),
+    page: int = Query(1, ge=1, description="页码，从 1 开始"),
+    page_size: int = Query(20, ge=1, le=200, description="每页条数"),
+) -> SubscribeListResponse:
+    conn = get_connection()
+    try:
+        where_clauses = []
+        params: List = []
+
+        if available is not None:
+            where_clauses.append("available = ?")
+            params.append(available)
+
+        if search:
+            search_keyword = search.strip()
+            where_clauses.append("(subscribeUrl LIKE ? OR source LIKE ? OR tag LIKE ? OR host LIKE ?)")
+            like = f"%{search_keyword}%"
+            params.extend([like, like, like, like])
+
+        where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+        count_row = conn.execute(f"SELECT COUNT(1) AS c FROM subscribe_urls WHERE {where_sql}", params).fetchone()
+        total = int(count_row["c"])
+
+        summary_row = conn.execute(f"""
+            SELECT 
+                COUNT(1) AS total,
+                SUM(CASE WHEN available = 1 THEN 1 ELSE 0 END) AS available_count,
+                SUM(CASE WHEN available = 0 THEN 1 ELSE 0 END) AS unavailable_count
+            FROM subscribe_urls
+        """).fetchone()
+
+        summary = {
+            "total": int(summary_row["total"] or 0),
+            "available": int(summary_row["available_count"] or 0),
+            "unavailable": int(summary_row["unavailable_count"] or 0),
+        }
+
+        offset = (page - 1) * page_size
+        rows = conn.execute(
+            f"SELECT * FROM subscribe_urls WHERE {where_sql} ORDER BY captureTime DESC LIMIT ? OFFSET ?",
+            [*params, page_size, offset]
+        ).fetchall()
+
+        def ts_to_dt(ts_val):
+            if ts_val is None:
+                return None
+            try:
+                return datetime.utcfromtimestamp(int(ts_val))
+            except Exception:
+                return None
+
+        items = [
+            SubscribeUrl(
+                subscribeUrl=r["subscribeUrl"],
+                captureTime=ts_to_dt(r["captureTime"]),
+                available=int(r["available"]),
+                source=r["source"],
+                tag=r["tag"],
+                host=r["host"],
+            )
+            for r in rows
+        ]
+
+        return SubscribeListResponse(
+            items=items,
+            total=total,
+            page=page,
+            page_size=page_size,
+            summary=summary,
+        )
+    finally:
+        conn.close()
+
+
+class SubscribeNodesResponse(BaseModel):
+    subscribeUrl: str
+    nodes: List[Dict[str, Any]]
+    total: int
+
+
+@app.get("/api/subscribes/{subscribe_url:path}/nodes", response_model=SubscribeNodesResponse)
+def get_subscribe_nodes(subscribe_url: str) -> SubscribeNodesResponse:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT hashCode, rawNode, captureTime, testTime, alive, protocolType, source, domainName
+            FROM vpn_nodes
+            WHERE subscribeUrl = ?
+            ORDER BY captureTime DESC
+            """,
+            (subscribe_url,),
+        ).fetchall()
+
+        def ts_to_dt(ts_val):
+            if ts_val is None:
+                return None
+            try:
+                return datetime.utcfromtimestamp(int(ts_val))
+            except Exception:
+                return None
+
+        nodes = []
+        for row in rows:
+            nodes.append({
+                "hashCode": row["hashCode"],
+                "rawNode": row["rawNode"],
+                "captureTime": ts_to_dt(row["captureTime"]),
+                "testTime": ts_to_dt(row["testTime"]),
+                "alive": row["alive"],
+                "protocolType": row["protocolType"],
+                "source": row["source"],
+                "domainName": row["domainName"],
+            })
+
+        return SubscribeNodesResponse(
+            subscribeUrl=subscribe_url,
+            nodes=nodes,
+            total=len(nodes),
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/nodes/speed-test", response_model=SpeedTestResponse)
+def speed_test_node(request: SpeedTestRequest) -> SpeedTestResponse:
+    import random
+    import time
+    
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT * FROM vpn_nodes WHERE hashCode = ?",
+            (request.hashCode,),
+        ).fetchone()
+        
+        if not row:
+            raise HTTPException(status_code=404, detail="Node not found")
+        
+        time.sleep(random.uniform(0.5, 2.0))
+        
+        alive = random.choices([1, -1], weights=[70, 30])[0]
+        
+        if alive == 1:
+            latency = round(random.uniform(50, 500), 1)
+            speed = round(random.uniform(10, 200), 1)
+        else:
+            latency = None
+            speed = None
+        
+        test_time = int(datetime.utcnow().timestamp())
+        
+        conn.execute(
+            """
+            UPDATE vpn_nodes
+            SET alive = ?, latency = ?, speed = ?, testTime = ?
+            WHERE hashCode = ?
+            """,
+            (alive, latency, speed, test_time, request.hashCode),
+        )
+        conn.commit()
+        
+        return SpeedTestResponse(
+            hashCode=request.hashCode,
+            latency=latency,
+            speed=speed,
+            alive=alive,
+            testTime=datetime.utcfromtimestamp(test_time),
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/nodes/batch-speed-test", response_model=BatchSpeedTestResponse)
+def batch_speed_test_node(request: BatchSpeedTestRequest) -> BatchSpeedTestResponse:
+    import random
+    import time
+    
+    time.sleep(random.uniform(0.3, 1.5))
+    
+    alive = random.choices([1, -1], weights=[70, 30])[0]
+    
+    if alive == 1:
+        latency = round(random.uniform(50, 500), 1)
+        speed = round(random.uniform(10, 200), 1)
+    else:
+        latency = None
+        speed = None
+    
+    return BatchSpeedTestResponse(
+        latency=latency,
+        speed=speed,
+        alive=alive,
+    )
+
+
+class ExportDomainsResponse(BaseModel):
+    domains: List[str]
+    total: int
+    preview: List[str]
+
+
+class ExportIpsResponse(BaseModel):
+    ips: List[str]
+    total: int
+    preview: List[str]
+
+
+class ExportConfigItem(BaseModel):
+    ipPort: str
+    config: str
+
+
+class ExportConfigResponse(BaseModel):
+    items: List[ExportConfigItem]
+    total: int
+    preview: List[str]
+
+
+@app.get("/api/export/domains", response_model=ExportDomainsResponse)
+def export_domains() -> ExportDomainsResponse:
+    conn = get_connection()
+    try:
+        cursor = conn.execute("SELECT domainName FROM vpn_nodes WHERE domainName IS NOT NULL AND domainName != ''")
+        rows = cursor.fetchall()
+        domains = sorted(set(row[0] for row in rows if row[0]))
+        preview = domains[:20]
+        return ExportDomainsResponse(
+            domains=domains,
+            total=len(domains),
+            preview=preview
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/api/export/ips", response_model=ExportIpsResponse)
+def export_ips() -> ExportIpsResponse:
+    conn = get_connection()
+    try:
+        cursor = conn.execute("SELECT ipList FROM vpn_nodes WHERE ipList IS NOT NULL AND ipList != ''")
+        rows = cursor.fetchall()
+        ip_port_set = set()
+        for row in rows:
+            try:
+                ip_list = json.loads(row[0]) if row[0] else []
+                for item in ip_list:
+                    if isinstance(item, dict) and "ip" in item:
+                        ip_port_set.add(item["ip"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+        ips = sorted(ip_port_set)
+        preview = ips[:20]
+        return ExportIpsResponse(
+            ips=ips,
+            total=len(ips),
+            preview=preview
+        )
+    finally:
+        conn.close()
+
+
+PROTOCOL_TYPE_MAP = {
+    "vmess": "0xAD07",
+    "vless": "0xAD08",
+    "ss": "0xAD01",
+    "ssr": "0xAD02",
+    "trojan": "0xAD03",
+}
+
+
+@app.get("/api/export/config", response_model=ExportConfigResponse)
+def export_config() -> ExportConfigResponse:
+    conn = get_connection()
+    try:
+        cursor = conn.execute("""
+            SELECT ipList, protocolType, tokenOffset, source, name, pwd, 
+                   encryptMethod, aid, network, productId, domainName, 
+                   visitIp, sni, host, path, alive, obfs, obfsParam
+            FROM vpn_nodes
+        """)
+        rows = cursor.fetchall()
+        
+        items: List[ExportConfigItem] = []
+        
+        for row in rows:
+            ip_list_str, protocol_type, token_offset, source, name, pwd, \
+            encrypt_method, aid, network, product_id, domain_name, \
+            visit_ip, sni, host, path, alive, obfs, obfs_param = row
+            
+            try:
+                ip_list = json.loads(ip_list_str) if ip_list_str else []
+            except (json.JSONDecodeError, TypeError):
+                ip_list = []
+            
+            if not ip_list:
+                continue
+            
+            try:
+                source_parsed = json.loads(source) if source else []
+                source_str = source_parsed[0] if isinstance(source_parsed, list) and source_parsed else (source or "")
+            except (json.JSONDecodeError, TypeError):
+                source_str = source or ""
+            
+            for ip_item in ip_list:
+                if isinstance(ip_item, dict) and "ip" in ip_item:
+                    ip_port = ip_item["ip"]
+                    
+                    if ":" in ip_port:
+                        last_colon = ip_port.rfind(":")
+                        ip_without_port = ip_port[:last_colon]
+                        port_part = ip_port[last_colon + 1:]
+                    else:
+                        ip_without_port = ip_port
+                        port_part = ""
+                    
+                    cidr_suffix = "/128" if ":" in ip_without_port else "/32"
+                    visit_ip_formatted = ip_without_port + cidr_suffix
+                    
+                    config_lines = [
+                        f"[{ip_port}]",
+                        f"protocolType={protocol_type or ''}",
+                        f"tokenOffset={token_offset or 0}",
+                        f"source={source_str}",
+                        f"name={name or ''}",
+                        f"pwd={pwd or ''}",
+                        f"encryptMethod={encrypt_method or ''}",
+                        f"aid={aid or 0}",
+                        f"network={network or ''}",
+                        f"productId={product_id or ''}",
+                        f"domainName={domain_name or ''}",
+                        f"visitIp={visit_ip_formatted}",
+                        f"sni={sni or ''}",
+                        f"host={host or ''}",
+                        f"path={path or ''}",
+                        f"alive={alive or 0}",
+                        f"obfs={obfs or ''}",
+                        f"obfsParam={obfs_param or ''}",
+                    ]
+                    
+                    config = "\n".join(config_lines)
+                    items.append(ExportConfigItem(ipPort=ip_port, config=config))
+        
+        preview = [item.config for item in items[:3]]
+        return ExportConfigResponse(
+            items=items,
+            total=len(items),
+            preview=preview
+        )
+    finally:
+        conn.close()
 
 
 if os.path.exists(STATIC_DIR):

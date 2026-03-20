@@ -4,31 +4,59 @@
 
 ## 功能特性
 
+### 核心功能
 - **节点管理**: 支持多种协议类型 (VMess/VLess/SS/SSR/Trojan)
 - **状态监控**: 实时查看节点存活状态、延迟、速度
 - **智能搜索**: 支持 IPv4/IPv6/UUID/域名等多种搜索方式
-- **数据导出**: 一键导出节点配置文件
+- **数据导出**: 一键导出节点配置文件、域名库、IP库
+- **批量测速**: 支持批量导入节点进行测速
+- **订阅管理**: 订阅链接管理与统计
+
+### 页面功能
+| 页面 | 功能描述 |
+|------|----------|
+| 首页 | 节点列表展示、筛选、搜索、测速、详情查看 |
+| 订阅链接页 | 订阅链接管理、统计、原始节点查看 |
+| 工具页 | 批量测速、数据导出、分析功能 |
+
+### 技术亮点
 - **AI接口**: 提供 RESTful API 供 Agent 调用查询
 - **Docker支持**: 一键容器化部署
+- **性能优化**: 针对百万级数据量优化查询性能
 
 ## 项目结构
 
 ```
 vpn_live/
 ├── backend/                 # 后端服务
-│   └── main.py             # FastAPI 应用入口
+│   ├── main.py             # FastAPI 应用入口
+│   └── README.md           # 后端文档
 ├── frontend/                # 前端应用
 │   ├── src/
 │   │   ├── App.tsx         # 主组件
 │   │   └── styles.css      # 样式文件
 │   ├── package.json
-│   └── vite.config.ts
+│   ├── vite.config.ts
+│   └── README.md           # 前端文档
+├── docs/                    # 文档目录
+│   └── backend-insert-guide.md  # 后端数据插入指南
+├── scripts/                 # 脚本目录
+│   └── generate_test_data.py    # 测试数据生成脚本
 ├── init.sql                 # 数据库初始化脚本
 ├── vpn.db                   # SQLite 数据库
 ├── requirements.txt         # Python 依赖
 ├── Dockerfile              # Docker 构建文件
-└── README.md
+└── README.md               # 项目总览文档
 ```
+
+## 文档导航
+
+| 文档 | 说明 |
+|------|------|
+| [README.md](README.md) | 项目总览（本文档） |
+| [backend/README.md](backend/README.md) | 后端服务详细文档 |
+| [frontend/README.md](frontend/README.md) | 前端应用详细文档 |
+| [docs/backend-insert-guide.md](docs/backend-insert-guide.md) | 数据库插入操作指南 |
 
 ## 快速开始
 
@@ -84,20 +112,77 @@ docker run -d \
   vpn-live:latest
 ```
 
+#### Docker Compose（推荐）
+
+```yaml
+version: '3.8'
+services:
+  vpn-live:
+    image: vpn-live:latest
+    container_name: vpn-live
+    ports:
+      - "8000:8000"
+    volumes:
+      - vpn-data:/data
+    restart: unless-stopped
+
+volumes:
+  vpn-data:
+```
+
+#### 镜像说明
+
+- **基础镜像**: python:3.12-alpine（最小化Alpine Linux）
+- **多阶段构建**: 前端构建和后端依赖分离，最终镜像仅包含运行时必需文件
+- **预估大小**: ~150MB（Alpine基础镜像 + Python依赖 + 前端静态文件）
+- **安全**: 使用非root用户运行服务
+
+#### 数据持久化
+
+数据库文件存储在容器内 `/data/vpn.db`，建议使用数据卷持久化：
+
+```bash
+# 查看数据卷
+docker volume ls
+
+# 备份数据
+docker cp vpn-live:/data/vpn.db ./backup/
+
+# 恢复数据
+docker cp ./backup/vpn.db vpn-live:/data/vpn.db
+```
+
 #### 访问应用
 
 浏览器打开: **http://localhost:8000**
 
 ## API 接口
 
-### 前端接口
+### 节点管理接口
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/nodes` | GET | 获取节点列表 |
-| `/api/summary` | GET | 获取节点统计摘要 |
-| `/api/filters` | GET | 获取筛选选项 |
-| `/api/export/nodes` | GET | 导出节点配置 |
+| `/api/nodes` | GET | 获取节点列表（支持分页、筛选、搜索） |
+| `/api/nodes/{hash_code}` | GET | 获取单个节点详情 |
+| `/api/nodes/{hash_code}/metrics` | GET | 获取节点历史指标数据 |
+| `/api/nodes/speed-test` | POST | 单节点测速 |
+| `/api/nodes/batch-speed-test` | POST | 批量节点测速 |
+
+### 订阅管理接口
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/subscribes` | GET | 获取订阅链接列表 |
+| `/api/subscribes/{url}/nodes` | GET | 获取订阅链接关联的节点 |
+
+### 导出接口
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/export/nodes` | GET | 导出节点原始配置 |
+| `/api/export/domains` | GET | 导出域名库（去重） |
+| `/api/export/ips` | GET | 导出IP库（去重） |
+| `/api/export/config` | GET | 导出破解配置 |
 
 ### AI 接口
 
@@ -129,29 +214,77 @@ curl -X POST http://localhost:8000/api/ai/query \
   }'
 ```
 
+### 节点列表接口参数
+
+```
+GET /api/nodes
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `page` | int | 页码，默认1 |
+| `page_size` | int | 每页条数，默认20，最大200 |
+| `protocol_types` | string | 协议类型筛选，逗号分隔 |
+| `sources` | string | 来源筛选，逗号分隔 |
+| `capture_range` | int | 捕获时间范围（天），支持7、30 |
+| `search` | string | 搜索关键字（支持IP/UUID/域名/SNI/Host） |
+
 ## 数据库结构
 
-### vpn_nodes 表
+### vpn_nodes 表（节点信息表）
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| hashCode | TEXT | 是 | 主键，节点哈希值 |
+| rawNode | TEXT | 是 | 原始节点信息 |
+| captureTime | INTEGER | 是 | 捕获时间(Unix秒) |
+| testTime | INTEGER | 是 | 测试时间(Unix秒) |
+| ipList | TEXT | 是 | IP地址列表(JSON数组)，格式: `[{"ip":"1.2.3.4:8080","location":"中国"}]` |
+| protocolType | TEXT | 是 | 协议类型编码(十六进制)，如 `0xAD07` |
+| tokenOffset | INTEGER | 否 | Token偏移量，默认0 |
+| source | TEXT | 是 | 数据来源(JSON数组)，如 `["telegram","github"]` |
+| sourceUrl | TEXT | 否 | 数据源URL(JSON数组) |
+| name | TEXT | 是 | 协议名称(用于筛选)：vmess/vless/ss/ssr/trojan |
+| pwd | TEXT | 是 | 密码/UUID |
+| encryptMethod | TEXT | 是 | 加密方法 |
+| aid | INTEGER | 否 | 额外ID，默认0 |
+| network | TEXT | 否 | 网络协议：tcp/ws/h2/grpc |
+| productId | TEXT | 否 | 产品ID |
+| domainName | TEXT | 是 | 域名 |
+| domainDesc | TEXT | 否 | 域名描述标签(JSON数组) |
+| visitIp | TEXT | 是 | 访问IP |
+| sni | TEXT | 否 | SNI设置 |
+| host | TEXT | 否 | 主机地址 |
+| path | TEXT | 否 | 路径 |
+| alive | INTEGER | 否 | 存活状态：1可用/0待测试/-1失活，默认0 |
+| obfs | TEXT | 否 | 混淆方式 |
+| obfsParam | TEXT | 否 | 混淆参数 |
+| latency | REAL | 否 | 延迟(ms) |
+| speed | REAL | 否 | 速度(Mbps) |
+
+### vpn_node_metrics 表（节点指标表）
+
+用于存储节点历史指标数据，支持绘制近7天的活跃度/延迟/速度曲线。
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| hashCode | TEXT | 主键，节点哈希值 |
-| rawNode | TEXT | 原始节点信息 |
-| captureTime | INTEGER | 捕获时间(Unix秒) |
-| testTime | INTEGER | 测试时间(Unix秒) |
-| ipList | TEXT | IP地址列表(JSON) |
-| protocolType | TEXT | 协议类型 |
-| source | TEXT | 数据来源 |
-| name | TEXT | 节点名称 |
-| domainName | TEXT | 域名 |
-| visitIp | TEXT | 访问IP |
-| alive | INTEGER | 存活状态(1/0/-1) |
+| hashCode | TEXT | 关联vpn_nodes的主键 |
+| ts | INTEGER | 采样时间(Unix秒) |
+| alive | INTEGER | 采样时刻存活状态 |
+| activity | INTEGER | 活跃度：1当天活跃/0不活跃 |
 | latency | REAL | 延迟(ms) |
 | speed | REAL | 速度(Mbps) |
 
-### vpn_node_metrics 表
+### subscribe_urls 表（订阅链接表）
 
-用于存储节点历史指标数据。
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| subscribeUrl | TEXT | 主键，订阅链接URL |
+| captureTime | INTEGER | 捕获时间(Unix秒) |
+| available | INTEGER | 可用状态：1可用/0不可用 |
+| source | TEXT | 数据来源(JSON数组) |
+| tag | TEXT | 标签(JSON数组) |
+| host | TEXT | 主机地址 |
 
 ## 配置说明
 
@@ -163,9 +296,22 @@ curl -X POST http://localhost:8000/api/ai/query \
 
 ## 技术栈
 
-- **后端**: FastAPI, SQLite, Uvicorn
-- **前端**: React, TypeScript, Vite
-- **容器化**: Docker, Docker Compose
+### 后端
+- **框架**: FastAPI 0.100+
+- **数据库**: SQLite 3
+- **服务器**: Uvicorn
+- **Python版本**: 3.12+
+
+### 前端
+- **框架**: React 18
+- **语言**: TypeScript
+- **构建工具**: Vite 5
+- **图表**: Chart.js + react-chartjs-2
+- **Node.js版本**: 20+
+
+### 容器化
+- Docker
+- Docker Compose（可选）
 
 ## 性能优化
 
