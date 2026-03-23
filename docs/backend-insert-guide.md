@@ -837,3 +837,225 @@ with get_db_connection() as conn:
     cursor = conn.cursor()
     cursor.execute(...)
 ```
+
+---
+
+## 五、subscribe_urls 表（订阅链接表）
+
+### 表结构
+
+```sql
+CREATE TABLE IF NOT EXISTS subscribe_urls (
+    subscribeUrl TEXT PRIMARY KEY NOT NULL,
+    captureTime INTEGER NOT NULL,
+    available INTEGER DEFAULT 1,
+    source TEXT NOT NULL,
+    tag TEXT,
+    host TEXT
+);
+```
+
+### 字段说明
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| subscribeUrl | TEXT | 是 | 主键，订阅链接URL |
+| captureTime | INTEGER | 是 | 捕获时间(Unix秒) |
+| available | INTEGER | 否 | 可用状态：1=可用，0=不可用，默认1 |
+| source | TEXT | 是 | 数据来源(JSON数组)，如 `["github","telegram"]` |
+| tag | TEXT | 否 | 标签(JSON数组)，如 `["机场","AI"]` |
+| host | TEXT | 否 | 主机地址 |
+
+### 插入订阅链接
+
+```python
+import json
+import time
+
+def insert_subscribe_url(url: str, source: list, tag: list = None, host: str = None):
+    """
+    插入订阅链接
+    
+    Args:
+        url: 订阅链接URL
+        source: 来源列表，如 ["github", "telegram"]
+        tag: 标签列表，如 ["机场", "AI"]
+        host: 主机地址
+    """
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT OR REPLACE INTO subscribe_urls (
+                subscribeUrl, captureTime, available, source, tag, host
+            ) VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            url,
+            int(time.time()),
+            1,  # 默认可用
+            json.dumps(source, ensure_ascii=False),
+            json.dumps(tag, ensure_ascii=False) if tag else None,
+            host
+        ))
+        conn.commit()
+    finally:
+        conn.close()
+
+# 示例
+insert_subscribe_url(
+    url="https://example.com/subscribe/abc123",
+    source=["github", "telegram"],
+    tag=["机场", "免费"],
+    host="example.com"
+)
+```
+
+### 更新订阅状态
+
+```python
+def update_subscribe_status(url: str, available: int):
+    """更新订阅链接可用状态"""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE subscribe_urls SET available = ? WHERE subscribeUrl = ?
+        """, (available, url))
+        conn.commit()
+    finally:
+        conn.close()
+```
+
+---
+
+## 六、system_message 表（系统消息表）
+
+### 表结构
+
+```sql
+CREATE TABLE IF NOT EXISTS system_message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts INTEGER NOT NULL,
+    level TEXT NOT NULL,
+    content TEXT NOT NULL
+);
+```
+
+### 字段说明
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| id | INTEGER | 是 | 主键，自增 |
+| ts | INTEGER | 是 | 消息时间(Unix秒) |
+| level | TEXT | 是 | 消息等级：error/warning/info |
+| content | TEXT | 是 | 消息内容 |
+
+### level 字段值说明
+
+| 值 | 含义 | 使用场景 |
+|----|------|----------|
+| `error` | 错误 | 系统错误、连接失败、认证失败等 |
+| `warning` | 警告 | 性能警告、资源不足、即将过期等 |
+| `info` | 信息 | 正常操作通知、任务完成等 |
+
+### 插入系统消息
+
+```python
+import time
+
+def add_system_message(level: str, content: str):
+    """
+    添加系统消息
+    
+    Args:
+        level: 消息等级 (error/warning/info)
+        content: 消息内容
+    """
+    if level not in ("error", "warning", "info"):
+        raise ValueError("level must be error, warning or info")
+    
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO system_message (ts, level, content)
+            VALUES (?, ?, ?)
+        """, (int(time.time()), level, content))
+        conn.commit()
+        return cursor.lastrowid
+    finally:
+        conn.close()
+
+# 示例
+add_system_message("error", "节点连接超时: 192.168.1.100:8080")
+add_system_message("warning", "节点延迟过高: 超过500ms")
+add_system_message("info", "定时测速任务已完成")
+```
+
+### 查询系统消息
+
+```python
+def get_system_messages(level: str = None, since: int = None, limit: int = 100):
+    """
+    查询系统消息
+    
+    Args:
+        level: 按等级筛选，None表示全部
+        since: 起始时间(Unix秒)，None表示不限制
+        limit: 返回数量限制
+    """
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        
+        sql = "SELECT * FROM system_message"
+        params = []
+        conditions = []
+        
+        if level:
+            conditions.append("level = ?")
+            params.append(level)
+        if since:
+            conditions.append("ts >= ?")
+            params.append(since)
+        
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        
+        sql += " ORDER BY ts DESC LIMIT ?"
+        params.append(limit)
+        
+        cursor.execute(sql, params)
+        return [dict(row) for row in cursor.fetchall()]
+    finally:
+        conn.close()
+
+# 示例：获取最近1小时的错误消息
+recent_errors = get_system_messages(
+    level="error",
+    since=int(time.time()) - 3600
+)
+```
+
+### 清理历史消息
+
+```python
+def cleanup_old_messages(days: int = 7):
+    """
+    清理 N 天前的历史消息
+    
+    Args:
+        days: 保留天数，默认7天
+    """
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cutoff_ts = int(time.time()) - days * 24 * 3600
+        cursor.execute("DELETE FROM system_message WHERE ts < ?", (cutoff_ts,))
+        deleted = cursor.rowcount
+        conn.commit()
+        print(f"已清理 {deleted} 条历史消息")
+        return deleted
+    finally:
+        conn.close()
+```

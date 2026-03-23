@@ -68,3 +68,14 @@ CREATE TABLE IF NOT EXISTS subscribe_urls (
 CREATE INDEX IF NOT EXISTS idx_subscribe_available ON subscribe_urls(available);
 CREATE INDEX IF NOT EXISTS idx_subscribe_captureTime ON subscribe_urls(captureTime);
 CREATE INDEX IF NOT EXISTS idx_subscribe_host ON subscribe_urls(host);
+
+-- 系统消息表
+CREATE TABLE IF NOT EXISTS system_message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,    -- 消息ID，自增
+    ts INTEGER NOT NULL,                     -- 消息时间(Unix 秒)
+    level TEXT NOT NULL,                     -- 消息等级: error/warning/info
+    content TEXT NOT NULL                    -- 消息内容
+);
+
+CREATE INDEX IF NOT EXISTS idx_system_message_ts ON system_message(ts);
+CREATE INDEX IF NOT EXISTS idx_system_message_level ON system_message(level);

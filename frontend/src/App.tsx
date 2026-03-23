@@ -168,6 +168,68 @@ function useSubscribes() {
   return { items, summary, total, loading, error, reload };
 }
 
+export interface SystemMessage {
+  id: number;
+  ts: string;
+  level: "error" | "warning" | "info";
+  content: string;
+}
+
+interface SystemMessageResponse {
+  items: SystemMessage[];
+  total: number;
+  unread: number;
+}
+
+function useSystemMessages() {
+  const [items, setItems] = useState<SystemMessage[]>([]);
+  const [total, setTotal] = useState(0);
+  const [unread, setUnread] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [lastReadId, setLastReadId] = useState<number>(() => {
+    const stored = localStorage.getItem("systemMessageLastReadId");
+    return stored ? parseInt(stored, 10) : 0;
+  });
+
+  const reload = async (params?: { level?: string; since?: number }) => {
+    setLoading(true);
+    try {
+      const searchParams = new URLSearchParams();
+      if (params?.level) {
+        searchParams.set("level", params.level);
+      }
+      if (params?.since) {
+        searchParams.set("since", String(params.since));
+      }
+      if (lastReadId > 0) {
+        searchParams.set("last_read_id", String(lastReadId));
+      }
+      const qs = searchParams.toString();
+      const res = await fetch(`/api/system-messages${qs ? `?${qs}` : ""}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: SystemMessageResponse = await res.json();
+      setItems(data.items);
+      setTotal(data.total);
+      setUnread(data.unread);
+    } catch (e: any) {
+      console.error("Failed to load system messages:", e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const markAllRead = () => {
+    if (items.length > 0) {
+      const maxId = Math.max(...items.map(m => m.id));
+      setLastReadId(maxId);
+      localStorage.setItem("systemMessageLastReadId", String(maxId));
+      setUnread(0);
+    }
+  };
+
+  return { items, total, unread, loading, lastReadId, reload, markAllRead };
+}
+
 function useNodes() {
   const [nodes, setNodes] = useState<VpnNode[]>([]);
   const [meta, setMeta] = useState<NodeListResponse | null>(null);
@@ -2366,6 +2428,29 @@ export const App: React.FC = () => {
   const [view, setView] = useState<View>("home");
   const [detailHash, setDetailHash] = useState<string | null>(null);
   const { nodes, meta, loading, error, reload } = useNodes();
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [notificationLevel, setNotificationLevel] = useState<string | undefined>();
+  const { items: systemMessages, unread, reload: reloadMessages, markAllRead } = useSystemMessages();
+
+  useEffect(() => {
+    reloadMessages({ since: Math.floor(Date.now() / 1000) - 3600 });
+    const interval = setInterval(() => {
+      reloadMessages({ since: Math.floor(Date.now() / 1000) - 3600 });
+    }, 3600000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleNotificationClick = () => {
+    setShowNotifications(!showNotifications);
+    if (!showNotifications) {
+      reloadMessages({ level: notificationLevel });
+    }
+  };
+
+  const handleLevelChange = (level: string | undefined) => {
+    setNotificationLevel(level);
+    reloadMessages({ level });
+  };
 
   return (
     <div className="app-shell">
@@ -2394,6 +2479,65 @@ export const App: React.FC = () => {
       </header>
       <main className="app-main">
         <div className="app-main-inner">
+          <div className="notification-container">
+            <button className="notification-bell" onClick={handleNotificationClick}>
+              🔔
+              {unread > 0 && <span className="notification-badge">{unread > 99 ? "99+" : unread}</span>}
+            </button>
+            {showNotifications && (
+              <div className="notification-panel">
+                <div className="notification-header">
+                  <span>系统消息</span>
+                  {unread > 0 && <button className="mark-read-btn" onClick={markAllRead}>全部已读</button>}
+                </div>
+                <div className="notification-filters">
+                  <button
+                    className={`filter-btn ${!notificationLevel ? "active" : ""}`}
+                    onClick={() => handleLevelChange(undefined)}
+                  >
+                    全部
+                  </button>
+                  <button
+                    className={`filter-btn ${notificationLevel === "error" ? "active" : ""}`}
+                    onClick={() => handleLevelChange("error")}
+                  >
+                    错误
+                  </button>
+                  <button
+                    className={`filter-btn ${notificationLevel === "warning" ? "active" : ""}`}
+                    onClick={() => handleLevelChange("warning")}
+                  >
+                    警告
+                  </button>
+                  <button
+                    className={`filter-btn ${notificationLevel === "info" ? "active" : ""}`}
+                    onClick={() => handleLevelChange("info")}
+                  >
+                    信息
+                  </button>
+                </div>
+                <div className="notification-list">
+                  {systemMessages.length === 0 ? (
+                    <div className="notification-empty">暂无消息</div>
+                  ) : (
+                    systemMessages.map(msg => (
+                      <div key={msg.id} className={`notification-item notification-${msg.level}`}>
+                        <div className="notification-item-header">
+                          <span className={`notification-level notification-level-${msg.level}`}>
+                            {msg.level === "error" ? "错误" : msg.level === "warning" ? "警告" : "信息"}
+                          </span>
+                          <span className="notification-time">
+                            {new Date(msg.ts).toLocaleString("zh-CN")}
+                          </span>
+                        </div>
+                        <div className="notification-content">{msg.content}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
           {view === "home" && (
             <>
               <HomeView

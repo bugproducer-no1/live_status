@@ -1,5 +1,14 @@
-fastapi
-uvicorn
-python-multipart
-jinja2
-pydantic
+# Web Framework
+fastapi>=0.100.0,<1.0.0
+
+# ASGI Server
+uvicorn[standard]>=0.23.0,<1.0.0
+
+# Form and File Upload Support
+python-multipart>=0.0.6,<1.0.0
+
+# Template Engine (optional, for future use)
+jinja2>=3.1.0,<4.0.0
+
+# Data Validation
+pydantic>=2.0.0,<3.0.0

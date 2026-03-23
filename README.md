@@ -11,6 +11,7 @@
 - **数据导出**: 一键导出节点配置文件、域名库、IP库
 - **批量测速**: 支持批量导入节点进行测速
 - **订阅管理**: 订阅链接管理与统计
+- **系统消息**: 实时系统通知，支持等级筛选和未读计数
 
 ### 页面功能
 | 页面 | 功能描述 |
@@ -191,6 +192,24 @@ docker cp ./backup/vpn.db vpn-live:/data/vpn.db
 | `/api/ai/query` | POST | 查询节点数据 |
 | `/api/ai/schema` | GET | 获取接口说明 |
 
+### 系统消息接口
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/system-messages` | GET | 获取系统消息列表 |
+
+#### 系统消息接口参数
+
+```
+GET /api/system-messages
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `level` | string | 消息等级筛选：error/warning/info |
+| `since` | int | 起始时间(Unix秒) |
+| `last_read_id` | int | 最后已读消息ID，用于计算未读数量 |
+
 #### AI 查询示例
 
 **列表查询**
@@ -285,6 +304,17 @@ GET /api/nodes
 | source | TEXT | 数据来源(JSON数组) |
 | tag | TEXT | 标签(JSON数组) |
 | host | TEXT | 主机地址 |
+
+### system_message 表（系统消息表）
+
+用于存储系统运行时的消息通知，支持按等级筛选和未读计数。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| id | INTEGER | 主键，自增 |
+| ts | INTEGER | 消息时间(Unix秒) |
+| level | TEXT | 消息等级：error/warning/info |
+| content | TEXT | 消息内容 |
 
 ## 配置说明
 

@@ -213,6 +213,36 @@ POST /api/ai/query
 GET /api/ai/schema
 ```
 
+### 系统消息接口
+
+#### 获取系统消息列表
+```
+GET /api/system-messages
+```
+
+参数：
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| level | string | 否 | 消息等级筛选：error/warning/info |
+| since | int | 否 | 起始时间(Unix秒) |
+| last_read_id | int | 否 | 最后已读消息ID，用于计算未读数量 |
+
+响应：
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "ts": "2026-03-23T10:00:00",
+      "level": "info",
+      "content": "系统运行正常"
+    }
+  ],
+  "total": 30,
+  "unread": 5
+}
+```
+
 ## 数据库配置
 
 ### 默认配置
@@ -264,6 +294,16 @@ DB_PATH = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "vpn.db"))
 - `subscribeUrl`: 主键，订阅链接
 - `available`: 可用状态
 - `source`: 来源标签
+
+### system_message
+
+系统消息表，存储系统运行时的消息通知。
+
+关键字段：
+- `id`: 主键，自增
+- `ts`: 消息时间(Unix秒)
+- `level`: 消息等级 (error/warning/info)
+- `content`: 消息内容
 
 ## 性能优化
 

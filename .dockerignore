@@ -1,23 +1,74 @@
+# Dependencies
 node_modules
 __pycache__
 *.pyc
 *.pyo
+
+# Version control
 .git
 .gitignore
+.gitattributes
+
+# IDE
 .vscode
 .idea
+*.swp
+*.swo
+
+# Database and logs
 *.db
+*.db-journal
 *.log
+
+# Documentation (keep main README)
 *.md
 !README.md
 docs/
-scripts/
-backend/seed_data.py
 backend/README.md
 frontend/README.md
+
+# Scripts and development files
+scripts/
+backend/seed_data.py
+
+# Frontend source (only need dist for production)
 frontend/node_modules/
 frontend/src/
 frontend/public/
 frontend/*.json
 !frontend/package.json
 !frontend/package-lock.json
+frontend/vite.config.ts
+frontend/tsconfig.json
+frontend/tsconfig.node.json
+frontend/index.html
+frontend/.eslintrc*
+frontend/.prettier*
+
+# Test and coverage
+coverage/
+.nyc_output/
+*.test.ts
+*.test.tsx
+*.spec.ts
+*.spec.tsx
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.temp

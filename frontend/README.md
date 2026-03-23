@@ -64,6 +64,13 @@ frontend/
 - **导出IP库**: 从节点数据中提取IP:PORT（去重）
 - **导出破解配置**: 导出特定格式的配置文件
 
+### 系统消息
+
+- **消息提示球**: 页面右侧悬浮显示
+- **未读计数**: 实时显示未读消息数量
+- **等级筛选**: 支持按错误/警告/信息筛选
+- **自动刷新**: 每小时自动获取最新消息
+
 ## 组件说明
 
 ### 主要组件
@@ -100,6 +107,13 @@ interface NodeListResponse {
   page_size: number;
   aliveSummary: { up: number; down: number; untested: number };
   protocolSummary: Record<string, number>;
+}
+
+interface SystemMessage {
+  id: number;
+  ts: string;
+  level: "error" | "warning" | "info";
+  content: string;
 }
 ```
 
@@ -184,6 +198,9 @@ fetch('/api/export/ips')
 
 // 导出配置
 fetch('/api/export/config')
+
+// 获取系统消息
+fetch('/api/system-messages?level=error&since=1640000000')
 ```
 
 ## 样式规范

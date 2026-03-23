@@ -989,6 +989,81 @@ def export_config() -> ExportConfigResponse:
         conn.close()
 
 
+class SystemMessage(BaseModel):
+    id: int
+    ts: datetime
+    level: str
+    content: str
+
+
+class SystemMessageResponse(BaseModel):
+    items: List[SystemMessage]
+    total: int
+    unread: int
+
+
+@app.get("/api/system-messages", response_model=SystemMessageResponse)
+def get_system_messages(
+    level: Optional[str] = Query(None, description="消息等级筛选: error/warning/info"),
+    since: Optional[int] = Query(None, description="起始时间(Unix秒)"),
+    unread_only: bool = Query(False, description="仅未读消息"),
+    last_read_id: Optional[int] = Query(None, description="最后已读消息ID"),
+) -> SystemMessageResponse:
+    conn = get_connection()
+    try:
+        where_clauses = []
+        params: List = []
+
+        if level and level in ["error", "warning", "info"]:
+            where_clauses.append("level = ?")
+            params.append(level)
+
+        if since:
+            where_clauses.append("ts >= ?")
+            params.append(since)
+
+        if unread_only and last_read_id:
+            where_clauses.append("id > ?")
+            params.append(last_read_id)
+
+        where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
+
+        count_row = conn.execute(f"SELECT COUNT(1) AS c FROM system_message WHERE {where_sql}", params).fetchone()
+        total = int(count_row["c"])
+
+        if last_read_id:
+            unread_row = conn.execute(
+                f"SELECT COUNT(1) AS c FROM system_message WHERE id > ?",
+                [last_read_id]
+            ).fetchone()
+            unread = int(unread_row["c"])
+        else:
+            unread = total
+
+        rows = conn.execute(
+            f"SELECT * FROM system_message WHERE {where_sql} ORDER BY ts DESC LIMIT 100",
+            params
+        ).fetchall()
+
+        items = [
+            SystemMessage(
+                id=r["id"],
+                ts=datetime.utcfromtimestamp(r["ts"]),
+                level=r["level"],
+                content=r["content"],
+            )
+            for r in rows
+        ]
+
+        return SystemMessageResponse(
+            items=items,
+            total=total,
+            unread=unread,
+        )
+    finally:
+        conn.close()
+
+
 if os.path.exists(STATIC_DIR):
     app.mount("/assets", StaticFiles(directory=os.path.join(STATIC_DIR, "assets")), name="assets")
 

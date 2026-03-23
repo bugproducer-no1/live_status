@@ -11,6 +11,7 @@ services:
       - vpn-data:/data
     environment:
       - DB_PATH=/data/vpn.db
+      - TZ=Asia/Shanghai
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/nodes?page=1&page_size=1"]
@@ -18,6 +19,17 @@ services:
       timeout: 10s
       retries: 3
       start_period: 5s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    read_only: false
+    cap_drop:
+      - ALL
 
 volumes:
   vpn-data:
+    driver: local

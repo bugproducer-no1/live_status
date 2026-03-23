@@ -1,5 +1,7 @@
 FROM node:20-alpine AS frontend-builder
 
+LABEL stage="frontend-builder"
+
 WORKDIR /app/frontend
 
 COPY frontend/package*.json ./
@@ -10,6 +12,8 @@ RUN npm run build && \
     rm -rf node_modules
 
 FROM python:3.12-alpine AS backend-builder
+
+LABEL stage="backend-builder"
 
 WORKDIR /app
 
@@ -22,6 +26,10 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir --target=/app/deps -r requirements.txt
 
 FROM python:3.12-alpine
+
+LABEL maintainer="VPN Live Team"
+LABEL description="VPN Node Management System"
+LABEL version="1.0.0"
 
 WORKDIR /app
 

@@ -11,8 +11,10 @@ import time
 import os
 from datetime import datetime, timedelta
 
-DB_PATH = "vpn.db"
-INIT_SQL_PATH = "init.sql"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
+DB_PATH = os.path.join(PROJECT_DIR, "vpn.db")
+INIT_SQL_PATH = os.path.join(PROJECT_DIR, "init.sql")
 
 PROTOCOLS = ["vmess", "vless", "ss", "ssr", "trojan"]
 PROTOCOL_TYPE_MAP = {
@@ -372,6 +374,103 @@ def insert_subscribe_urls(subscribe_urls):
         conn.close()
 
 
+def generate_system_messages(count=30):
+    """生成系统消息测试数据"""
+    messages = []
+    now = int(time.time())
+    
+    error_messages = [
+        "节点连接超时: 192.168.1.100:8080",
+        "订阅链接解析失败: https://example.com/sub",
+        "数据库连接失败",
+        "节点认证失败: UUID不匹配",
+        "网络请求异常: SSL证书验证失败",
+        "测速服务无响应",
+        "节点已被封禁: 45.76.33.1",
+        "配置解析错误: JSON格式不正确",
+    ]
+    
+    warning_messages = [
+        "节点延迟过高: 超过500ms",
+        "节点速度下降: 当前速度 < 10Mbps",
+        "即将到期的订阅链接",
+        "部分节点数据缺失",
+        "测速任务队列已满",
+        "内存使用率超过80%",
+        "节点来源重复",
+    ]
+    
+    info_messages = [
+        "定时测速任务已完成",
+        "数据同步成功",
+        "新节点已添加",
+        "订阅链接已更新",
+        "系统运行正常",
+        "备份任务已完成",
+        "数据库优化完成",
+    ]
+    
+    message_pool = {
+        "error": error_messages,
+        "warning": warning_messages,
+        "info": info_messages,
+    }
+    
+    for i in range(count):
+        level = random.choices(
+            ["error", "warning", "info"],
+            weights=[10, 20, 70]
+        )[0]
+        
+        message = random.choice(message_pool[level])
+        ts = now - random.randint(0, 24) * 3600
+        
+        messages.append({
+            "ts": ts,
+            "level": level,
+            "content": message
+        })
+    
+    messages.sort(key=lambda x: x["ts"], reverse=True)
+    
+    return messages
+
+
+def insert_system_messages(messages):
+    """插入系统消息数据到数据库"""
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    try:
+        cursor = conn.cursor()
+        
+        cursor.execute("DELETE FROM system_message")
+        print("已清空系统消息数据")
+        
+        for item in messages:
+            cursor.execute("""
+                INSERT INTO system_message (ts, level, content)
+                VALUES (?, ?, ?)
+            """, (item["ts"], item["level"], item["content"]))
+        
+        conn.commit()
+        print(f"已插入 {len(messages)} 条系统消息数据")
+        
+        cursor.execute("SELECT COUNT(1) as c FROM system_message WHERE level = 'error'")
+        error_count = cursor.fetchone()["c"]
+        cursor.execute("SELECT COUNT(1) as c FROM system_message WHERE level = 'warning'")
+        warning_count = cursor.fetchone()["c"]
+        cursor.execute("SELECT COUNT(1) as c FROM system_message WHERE level = 'info'")
+        info_count = cursor.fetchone()["c"]
+        
+        print(f"\n系统消息统计:")
+        print(f"  error: {error_count}")
+        print(f"  warning: {warning_count}")
+        print(f"  info: {info_count}")
+        
+    finally:
+        conn.close()
+
+
 def main():
     print("=" * 50)
     print("VPN 节点随机数据生成器")
@@ -390,6 +489,10 @@ def main():
     print("\n正在生成订阅链接数据...")
     subscribe_urls = generate_subscribe_urls(50)
     insert_subscribe_urls(subscribe_urls)
+    
+    print("\n正在生成系统消息数据...")
+    messages = generate_system_messages(30)
+    insert_system_messages(messages)
     
     print("\n完成！")
 
